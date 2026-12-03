@@ -64,7 +64,13 @@ internal static class Program
         var oldSettings = JsonSerializer.Deserialize<AppData>("{}");
         Check(oldSettings?.PrimaryView == "Shortcuts", "Existing installations default to the shortcut launcher");
         Check(oldSettings?.WindowOpacity == 90, "Existing installations get a readable translucent window");
-        Check(oldSettings?.HideCatInFullscreen == true, "Existing installations hide the cat during fullscreen use");
+        Check(oldSettings?.HideCatInFullscreen == false, "New installations keep the cat visible during fullscreen use");
+        var migrated = Store.ReadSettings("{\"HideCatInFullscreen\":true,\"OrbSize\":120}");
+        Check(!migrated.HideCatInFullscreen && migrated.CatVisibilitySettingsVersion == 1 && migrated.OrbSize == 120,
+            "Old fullscreen-hiding default migrates without changing cat size");
+        migrated.HideCatInFullscreen = true;
+        Check(Store.ReadSettings(JsonSerializer.Serialize(migrated)).HideCatInFullscreen,
+            "An explicit fullscreen-hiding choice survives after migration");
         var appearance = JsonSerializer.Deserialize<AppData>(JsonSerializer.Serialize(new AppData { WindowOpacity = 70 }));
         Check(appearance?.WindowOpacity == 70, "Window opacity persists with app settings");
         foreach (var name in PrimaryViews.Names)
@@ -119,6 +125,13 @@ internal static class Program
         Check(FullscreenDetector.CoversMonitor(new Rectangle(0, 0, 1920, 1080), monitor), "Fullscreen window covers the monitor");
         Check(!FullscreenDetector.CoversMonitor(new Rectangle(0, 0, 1920, 1040), monitor), "Maximized work-area window is not fullscreen");
         Check(FullscreenDetector.CoversMonitor(new Rectangle(-1, -1, 1922, 1082), monitor), "Bordered fullscreen window is detected with tolerance");
+        foreach (var desktopClass in new[] { "Progman", "WorkerW", "SHELLDLL_DefView" })
+            Check(!FullscreenDetector.IsFullscreenApp(monitor, monitor, desktopClass), "Desktop keeps the cat visible: " + desktopClass);
+        Check(FullscreenDetector.IsFullscreenApp(monitor, monitor, "Chrome_WidgetWin_1"), "Fullscreen browser still hides the cat");
+        Check(FullscreenDetector.IsFullscreenApp(monitor, monitor, "CabinetWClass"), "Fullscreen Explorer is distinguished from the desktop");
+        Check(!FullscreenDetector.IsFullscreenApp(new Rectangle(0, 0, 1920, 1040), monitor, "Chrome_WidgetWin_1"), "Ordinary maximized apps keep the cat visible");
+        Check(!FullscreenDetector.IsFullscreenApp(monitor, monitor, "Chrome_WidgetWin_1", maximized: true),
+            "Maximized apps with hidden or replacement taskbars are not fullscreen");
         Check(Math.Abs(LayeredRobot.FloatOffset(Math.PI / 2) - 3) < 0.001, "Floating motion stays within three pixels");
         Check(LayeredRobot.FloatOffset(0.1) > 0 && LayeredRobot.FloatOffset(0.1) < 1, "Floating motion retains fractional-pixel positions");
         using (var menuButton = new LauncherActionButton(true))
@@ -166,10 +179,20 @@ internal static class Program
             dynamic link = shell.CreateShortcut(Path.Combine(testDirectory, "Poki.lnk"));
             try
             {
-                link.TargetPath = Environment.ProcessPath!; link.Save();
+                var iconPath = Path.Combine(testDirectory, "Poki.ico");
+                using (var icon = BrandAssets.CreateIcon())
+                using (var output = File.Create(iconPath)) icon.Save(output);
+                link.TargetPath = Environment.ProcessPath!;
+                link.IconLocation = iconPath + ",0"; link.Save();
                 var linkPath = ShortcutService.ValidatePath(Path.Combine(testDirectory, "Poki.lnk"));
                 using var linkIcon = ShortcutService.LoadIconAsync(linkPath).GetAwaiter().GetResult();
                 Check(linkIcon.Width > 0, "Windows .lnk icon resolves without launching its target");
+                using var configuredIcon = ShortcutService.LoadIconAsync(iconPath).GetAwaiter().GetResult();
+                var matches = linkIcon.Size == configuredIcon.Size;
+                for (var y = 0; y < linkIcon.Height && matches; y++)
+                    for (var x = 0; x < linkIcon.Width; x++)
+                        if (linkIcon.GetPixel(x, y) != configuredIcon.GetPixel(x, y)) { matches = false; break; }
+                Check(matches, "Shortcut uses its configured icon rather than its target or generic icon");
             }
             finally { Marshal.FinalReleaseComObject(link); Marshal.FinalReleaseComObject(shell); }
             using var fallback = ShortcutService.LoadIconAsync(Path.Combine(testDirectory, "missing.exe")).GetAwaiter().GetResult();
@@ -235,6 +258,17 @@ internal static class Program
         Pump(500);
         Check(orb.Visible && orb.Left > launcherAnchor.Left && orb.Top == launcherAnchor.Top,
             "Closing shortcuts resumes walking without hiding the cat");
+        app.Data.TopMost = true;
+        orb.ApplyAppearance();
+        using (var fullscreen = new Form { FormBorderStyle = FormBorderStyle.None,
+            StartPosition = FormStartPosition.Manual, Bounds = Screen.FromControl(orb).Bounds, ShowInTaskbar = false })
+        {
+            fullscreen.Show(); fullscreen.Activate(); Pump(600);
+            Check(orb.Visible && !IsIconic(orb.Handle) && (GetWindowLong(orb.Handle, -20) & 0x8) != 0,
+                "Cat remains visible and native-topmost over a monitor-sized borderless app");
+            fullscreen.WindowState = FormWindowState.Minimized; Pump(350);
+            Check(orb.Visible && !IsIconic(orb.Handle), "Minimizing the fullscreen app leaves the cat visible");
+        }
         Console.WriteLine($"{checks - checksBefore} cat window checks passed.");
     }
     private static void Pump(int milliseconds)

@@ -11,7 +11,8 @@ public sealed class AppData
     public int OrbSize { get; set; } = 96;
     public string CatStyle { get; set; } = "Original";
     public bool FloatAnimation { get; set; } = true;
-    public bool HideCatInFullscreen { get; set; } = true;
+    public bool HideCatInFullscreen { get; set; }
+    public int CatVisibilitySettingsVersion { get; set; }
     public bool TopMost { get; set; } = true;
     public int WindowOpacity { get; set; } = 90;
     public bool StartWithWindows { get; set; }
@@ -85,8 +86,20 @@ public static class Store
     private static string FilePath => Path.Combine(DirectoryPath, "data.json");
     public static AppData Load()
     {
-        try { return JsonSerializer.Deserialize<AppData>(File.ReadAllText(FilePath)) ?? new(); }
-        catch { return new(); }
+        try { return ReadSettings(File.ReadAllText(FilePath)); }
+        catch { return ReadSettings("{}"); }
+    }
+    internal static AppData ReadSettings(string json)
+    {
+        var data = JsonSerializer.Deserialize<AppData>(json) ?? new();
+        if (data.CatVisibilitySettingsVersion < 1)
+        {
+            // The old default hid the pet over every maximized app when a dock
+            // removed the taskbar's reserved area. Migrate once; later choices persist.
+            data.HideCatInFullscreen = false;
+            data.CatVisibilitySettingsVersion = 1;
+        }
+        return data;
     }
     public static void Save(AppData data)
     {

@@ -95,6 +95,26 @@ internal static class ShortcutService
     }
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr SHGetFileInfo(string path, uint attributes, out ShellFileInfo info, uint size, uint flags);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "ExtractIconExW", ExactSpelling = true)]
+    private static extern uint ExtractIconEx(string path, int index, IntPtr[] large, IntPtr[] small, uint count);
+    [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItemImageFactory
+    {
+        [PreserveSig] int GetImage(Size size, uint flags, out IntPtr bitmap);
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+    private static extern int SHCreateItemFromParsingName(string path, IntPtr context, ref Guid iid, out IShellItemImageFactory factory);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr handle);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BitmapInfo
+    {
+        public uint Size; public int Width, Height; public ushort Planes, Bits;
+        public uint Compression, ImageSize; public int XPixels, YPixels; public uint ColorsUsed, ColorsImportant;
+    }
+    [DllImport("gdi32.dll")]
+    private static extern int GetDIBits(IntPtr dc, IntPtr bitmap, uint start, uint lines, byte[] pixels, ref BitmapInfo info, uint usage);
+    [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr window);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr window, IntPtr dc);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
     [DllImport("ole32.dll")] private static extern int CoInitializeEx(IntPtr reserved, uint mode);
     [DllImport("ole32.dll")] private static extern void CoUninitialize();
@@ -133,27 +153,150 @@ internal static class ShortcutService
     private static Task<Bitmap> LoadIconCoreAsync(string path) => Task.Run(() =>
     {
         var comResult = CoInitializeEx(IntPtr.Zero, 0);
-        IntPtr handle = IntPtr.Zero;
         try
         {
-            if (File.Exists(path) && SHGetFileInfo(path, 0, out var info, (uint)Marshal.SizeOf<ShellFileInfo>(), 0x100) != IntPtr.Zero)
+            if (File.Exists(path))
             {
-                handle = info.Icon;
-                if (handle != IntPtr.Zero)
+                if (Path.GetExtension(path).Equals(".lnk", StringComparison.OrdinalIgnoreCase))
                 {
-                    using var icon = Icon.FromHandle(handle);
-                    return icon.ToBitmap();
+                    foreach (var source in ShortcutIconSources(path))
+                    {
+                        var resolved = TryExtractIcon(source.Path, source.Index) ?? TryShellImage(source.Path);
+                        if (resolved != null) return resolved;
+                    }
                 }
+                return TryExtractIcon(path, 0) ?? TryShellImage(path) ?? TryFileIcon(path) ?? SystemIcons.Application.ToBitmap();
             }
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or ExternalException) { }
         finally
         {
-            if (handle != IntPtr.Zero) DestroyIcon(handle);
             if (comResult >= 0) CoUninitialize();
         }
         return SystemIcons.Application.ToBitmap();
     });
+
+    private static List<(string Path, int Index)> ShortcutIconSources(string path)
+    {
+        var result = new List<(string Path, int Index)>();
+        object? shell = null, folder = null, item = null, scripting = null, link = null;
+        try
+        {
+            // Store shortcuts have a Shell target/AppUserModelID, often no executable path.
+            var type = Type.GetTypeFromProgID("Shell.Application");
+            if (type != null)
+            {
+                shell = Activator.CreateInstance(type);
+                folder = ((dynamic)shell!).NameSpace(Path.GetDirectoryName(path)!);
+                if (folder != null) item = ((dynamic)folder).ParseName(Path.GetFileName(path));
+                if (item != null)
+                {
+                    string target = Convert.ToString(((dynamic)item).ExtendedProperty("System.Link.TargetParsingPath")) ?? "";
+                    string appId = Convert.ToString(((dynamic)item).ExtendedProperty("System.AppUserModel.ID")) ?? "";
+                    if (target.Length > 0) result.Add((Path.IsPathRooted(target) || target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)
+                        ? target : "shell:AppsFolder\\" + target, 0));
+                    if (appId.Length > 0) result.Add(("shell:AppsFolder\\" + appId, 0));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is COMException or ArgumentException or InvalidCastException) { }
+        finally
+        {
+            ReleaseCom(item); ReleaseCom(folder); ReleaseCom(shell);
+        }
+        try
+        {
+            var type = Type.GetTypeFromProgID("WScript.Shell");
+            if (type == null) return result;
+            scripting = Activator.CreateInstance(type);
+            link = ((dynamic)scripting!).CreateShortcut(path);
+            string location = Convert.ToString(((dynamic)link).IconLocation) ?? "";
+            var comma = location.LastIndexOf(','); var index = 0;
+            if (comma >= 0 && int.TryParse(location[(comma + 1)..].Trim(), out var parsed)) { index = parsed; location = location[..comma]; }
+            location = Environment.ExpandEnvironmentVariables(location.Trim().Trim('"'));
+            if (File.Exists(location)) result.Insert(0, (location, index));
+            string target = Environment.ExpandEnvironmentVariables(Convert.ToString(((dynamic)link).TargetPath) ?? "");
+            if (File.Exists(target) && !result.Any(source => source.Path.Equals(target, StringComparison.OrdinalIgnoreCase))) result.Add((target, 0));
+        }
+        catch (Exception ex) when (ex is COMException or ArgumentException or IOException or InvalidCastException) { }
+        finally { ReleaseCom(link); ReleaseCom(scripting); }
+        return result;
+    }
+    private static void ReleaseCom(object? value)
+    {
+        if (value != null && Marshal.IsComObject(value)) Marshal.FinalReleaseComObject(value);
+    }
+    private static Bitmap? TryExtractIcon(string path, int index)
+    {
+        if (!File.Exists(path) || Path.GetExtension(path).Equals(".lnk", StringComparison.OrdinalIgnoreCase)) return null;
+        var large = new IntPtr[1]; var small = new IntPtr[1];
+        try
+        {
+            ExtractIconEx(path, index, large, small, 1);
+            var handle = large[0] != IntPtr.Zero ? large[0] : small[0];
+            if (handle == IntPtr.Zero) return null;
+            using var icon = Icon.FromHandle(handle); return icon.ToBitmap();
+        }
+        finally
+        {
+            if (large[0] != IntPtr.Zero) DestroyIcon(large[0]);
+            if (small[0] != IntPtr.Zero) DestroyIcon(small[0]);
+        }
+    }
+    private static Bitmap? TryShellImage(string path)
+    {
+        IShellItemImageFactory? factory = null; var handle = IntPtr.Zero;
+        try
+        {
+            var iid = typeof(IShellItemImageFactory).GUID;
+            if (SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out factory) < 0 || factory == null) return null;
+            // ICONONLY | BIGGERSIZEOK: extract the actual app icon, off the UI thread.
+            if (factory.GetImage(new Size(64, 64), 0x5, out handle) < 0 || handle == IntPtr.Zero) return null;
+            return CopyShellBitmap(handle);
+        }
+        catch (Exception ex) when (ex is COMException or ArgumentException or ExternalException) { return null; }
+        finally { if (handle != IntPtr.Zero) DeleteObject(handle); ReleaseCom(factory); }
+    }
+    private static Bitmap? CopyShellBitmap(IntPtr handle)
+    {
+        // FromHbitmap discards the Shell bitmap's alpha channel, causing black squares.
+        var dc = GetDC(IntPtr.Zero);
+        try
+        {
+            var info = new BitmapInfo { Size = (uint)Marshal.SizeOf<BitmapInfo>() };
+            if (GetDIBits(dc, handle, 0, 0, Array.Empty<byte>(), ref info, 0) == 0) return null;
+            var width = info.Width; var height = Math.Abs(info.Height);
+            if (width <= 0 || height <= 0 || width > 1024 || height > 1024) return null;
+            info = new BitmapInfo { Size = (uint)Marshal.SizeOf<BitmapInfo>(), Width = width, Height = -height, Planes = 1, Bits = 32 };
+            var pixels = new byte[width * height * 4];
+            if (GetDIBits(dc, handle, 0, (uint)height, pixels, ref info, 0) != height) return null;
+            var hasAlpha = false;
+            for (var i = 3; i < pixels.Length; i += 4) if (pixels[i] != 0) { hasAlpha = true; break; }
+            if (!hasAlpha) for (var i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+            var bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
+            var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            try
+            {
+                for (var row = 0; row < height; row++)
+                    Marshal.Copy(pixels, row * width * 4, IntPtr.Add(data.Scan0, row * data.Stride), width * 4);
+            }
+            finally { bitmap.UnlockBits(data); }
+            return bitmap;
+        }
+        finally { if (dc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, dc); }
+    }
+    private static Bitmap? TryFileIcon(string path)
+    {
+        var handle = IntPtr.Zero;
+        try
+        {
+            if (SHGetFileInfo(path, 0, out var info, (uint)Marshal.SizeOf<ShellFileInfo>(), 0x100) == IntPtr.Zero) return null;
+            handle = info.Icon;
+            if (handle == IntPtr.Zero) return null;
+            using var icon = Icon.FromHandle(handle); return icon.ToBitmap();
+        }
+        finally { if (handle != IntPtr.Zero) DestroyIcon(handle); }
+    }
 }
 
 internal sealed class ShortcutTile : Button

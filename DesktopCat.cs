@@ -110,15 +110,32 @@ internal static class FullscreenDetector
     [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr window);
+    [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetDesktopWindow();
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int capacity);
 
     internal static bool CoversMonitor(Rectangle window, Rectangle monitor, int tolerance = 2) =>
         window.Left <= monitor.Left + tolerance && window.Top <= monitor.Top + tolerance &&
         window.Right >= monitor.Right - tolerance && window.Bottom >= monitor.Bottom - tolerance;
 
+    internal static bool IsFullscreenApp(Rectangle window, Rectangle monitor, string windowClass, bool maximized = false) =>
+        !maximized &&
+        !windowClass.Equals("Progman", StringComparison.OrdinalIgnoreCase) &&
+        !windowClass.Equals("WorkerW", StringComparison.OrdinalIgnoreCase) &&
+        !windowClass.Equals("SHELLDLL_DefView", StringComparison.OrdinalIgnoreCase) &&
+        CoversMonitor(window, monitor);
+
     internal static bool IsForegroundFullscreen(Rectangle catMonitor, int ownProcessId)
     {
         var foreground = GetForegroundWindow();
         if (foreground == IntPtr.Zero || IsIconic(foreground)) return false;
+        // The Windows desktop fills the monitor too. It must never hide the cat.
+        var root = GetAncestor(foreground, 2); // GA_ROOT, including desktop icon children.
+        if (root != IntPtr.Zero) foreground = root;
+        if (foreground == GetShellWindow() || foreground == GetDesktopWindow()) return false;
         GetWindowThreadProcessId(foreground, out var processId);
         if (processId == ownProcessId) return false;
         var monitorHandle = MonitorFromWindow(foreground, 2);
@@ -126,7 +143,11 @@ internal static class FullscreenDetector
         if (monitorHandle == IntPtr.Zero || !GetMonitorInfo(monitorHandle, ref info) || !GetWindowRect(foreground, out var native)) return false;
         var monitor = Rectangle.FromLTRB(info.Monitor.Left, info.Monitor.Top, info.Monitor.Right, info.Monitor.Bottom);
         if (monitor != catMonitor) return false;
-        return CoversMonitor(Rectangle.FromLTRB(native.Left, native.Top, native.Right, native.Bottom), monitor);
+        var windowClass = new System.Text.StringBuilder(256);
+        GetClassName(foreground, windowClass, windowClass.Capacity);
+        // With auto-hidden or replacement taskbars, maximized windows can cover
+        // the entire monitor. Geometry alone cannot distinguish them from fullscreen.
+        return IsFullscreenApp(Rectangle.FromLTRB(native.Left, native.Top, native.Right, native.Bottom), monitor, windowClass.ToString(), IsZoomed(foreground));
     }
 }
 

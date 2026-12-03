@@ -14,12 +14,42 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
-        ApplicationConfiguration.Initialize();
-        UiTheme.Initialize();
-        var app = new PokiApp(args.Contains("--open", StringComparer.OrdinalIgnoreCase));
-        if (args.Contains("--launcher", StringComparer.OrdinalIgnoreCase)) app.ShowLauncher();
-        Application.Run(app);
+        // Keep the event alive before taking the mutex so even a second launch
+        // during startup can queue an activation for the first instance.
+        using var activation = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Poki.OpenExisting");
+        using var instance = new Mutex(false, @"Local\Poki.SingleInstance");
+        bool ownsInstance;
+        try { ownsInstance = instance.WaitOne(0); }
+        catch (AbandonedMutexException) { ownsInstance = true; }
+        if (!ownsInstance)
+        {
+            AllowSetForegroundWindow(-1);
+            activation.Set();
+            return;
+        }
+
+        var restartRequested = false;
+        try
+        {
+            ApplicationConfiguration.Initialize();
+            UiTheme.Initialize();
+            using var app = new PokiApp(args.Contains("--open", StringComparer.OrdinalIgnoreCase));
+            if (args.Contains("--launcher", StringComparer.OrdinalIgnoreCase)) app.ShowLauncher();
+            // Poll on the UI thread, including requests received before the message
+            // loop starts. This also avoids callbacks racing with shutdown.
+            using var activationTimer = new System.Windows.Forms.Timer { Interval = 150 };
+            activationTimer.Tick += (_, _) => { if (activation.WaitOne(0)) app.Open(5); };
+            activationTimer.Start();
+            Application.Run(app);
+            restartRequested = app.RestartRequested;
+        }
+        finally { instance.ReleaseMutex(); }
+        if (restartRequested)
+            Process.Start(new ProcessStartInfo(Application.ExecutablePath) { UseShellExecute = true });
     }
+
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(int processId);
 }
 
 internal sealed class PokiApp : ApplicationContext
@@ -32,6 +62,7 @@ internal sealed class PokiApp : ApplicationContext
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 15000 };
     private bool paused;
     private bool exiting;
+    internal bool RestartRequested { get; private set; }
 
     public PokiApp(bool openChat = false)
     {
@@ -71,7 +102,7 @@ internal sealed class PokiApp : ApplicationContext
         menu.Items.Add("Usage monitor", null, (_, _) => { Open(); chat?.SelectTab(3); });
         menu.Items.Add("Settings", null, (_, _) => { Open(); chat?.SelectTab(4); });
         menu.Items.Add("Pause notifications", null, (_, _) => { paused = !paused; });
-        menu.Items.Add("Restart POKI", null, (_, _) => { Application.Restart(); Exit(); });
+        menu.Items.Add("Restart POKI", null, (_, _) => { RestartRequested = true; Exit(); });
         menu.Items.Add("Exit", null, (_, _) => Exit());
         tray = new NotifyIcon { Icon = PokiIcon.Create(), Text = "POKI", Visible = true, ContextMenuStrip = menu };
         tray.DoubleClick += (_, _) => Open();
@@ -167,6 +198,13 @@ internal sealed class PokiApp : ApplicationContext
 
 internal sealed class OrbForm : Form
 {
+    private static readonly IntPtr HwndTopMost = new(-1);
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoActivate = 0x0010;
+    private const uint SwpShowWindow = 0x0040;
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr window, int id);
     private const int HotkeyId = 0x544F;
@@ -191,6 +229,7 @@ internal sealed class OrbForm : Form
     private bool launcherActive;
     private bool shellRestorePending;
     private long nextFullscreenCheck;
+    private long nextOverlayCheck;
     public OrbForm(PokiApp app)
     {
         this.app = app;
@@ -235,7 +274,7 @@ internal sealed class OrbForm : Form
     }
     protected override void OnShown(EventArgs e)
     {
-        base.OnShown(e); ClampToScreen(); motion.Place(Left); floatClock.Restart(); floatTimer.Start();
+        base.OnShown(e); KeepAboveOverlay(); ClampToScreen(); motion.Place(Left); floatClock.Restart(); floatTimer.Start();
         if (!UpdateFullscreenVisibility(true)) catRenderer.Render(this);
     }
     internal void PauseForLauncher()
@@ -244,7 +283,7 @@ internal sealed class OrbForm : Form
         hiddenForFullscreen = false;
         motion.Place(Left);
         motion.Advance(0, Screen.FromRectangle(Bounds).WorkingArea, Width, app.Data.FloatAnimation, paused: true);
-        Show();
+        Show(); KeepAboveOverlay();
         catRenderer.Render(this, motion.Frame, motion.FacingLeft, force: true);
     }
     internal void RestoreCat()
@@ -257,6 +296,7 @@ internal sealed class OrbForm : Form
         var elapsed = Math.Min(floatClock.Elapsed.TotalSeconds, 0.1); floatClock.Restart();
         if (WindowState != FormWindowState.Normal) { QueueShellRestore(); return; }
         if (UpdateFullscreenVisibility() || !Visible || pointerDown) return;
+        KeepAboveOverlay();
         var area = Screen.FromRectangle(Bounds).WorkingArea;
         motion.Advance(elapsed, area, Width, app.Data.FloatAnimation && SystemInformation.UIEffectsEnabled,
             launcherActive || Bounds.Contains(Cursor.Position) || ContextMenuStrip?.Visible == true);
@@ -280,7 +320,7 @@ internal sealed class OrbForm : Form
         if (hiddenForFullscreen)
         {
             hiddenForFullscreen = false;
-            Show();
+            Show(); KeepAboveOverlay();
             catRenderer.Render(this, motion.Frame, motion.FacingLeft);
         }
         return false;
@@ -289,6 +329,16 @@ internal sealed class OrbForm : Form
     {
         var area = Screen.FromRectangle(Bounds).WorkingArea;
         Location = CatMotion.GroundLocation(area, Width, Left);
+    }
+    private void KeepAboveOverlay()
+    {
+        if (!app.Data.TopMost || !IsHandleCreated || hiddenForFullscreen || launcherActive || ContextMenuStrip?.Visible == true) return;
+        var now = Environment.TickCount64;
+        if (now < nextOverlayCheck) return;
+        nextOverlayCheck = now + 250;
+        TopMost = true;
+        SetWindowPos(Handle, HwndTopMost, 0, 0, 0, 0,
+            SwpNoSize | SwpNoMove | SwpNoActivate | SwpShowWindow);
     }
     public void ApplyAppearance()
     {
@@ -1212,7 +1262,7 @@ internal sealed class ChatForm : Form
         var floatAnimation = new PokiToggle { Text = "Cat animation", Description = "Walk, blink and swish the tail. Pause to keep the cat seated.", Checked = app.Data.FloatAnimation };
         floatAnimation.CheckedChanged += (_, _) => { app.Data.FloatAnimation = floatAnimation.Checked; app.Save(); app.ApplyAppearance(); };
         launcherSection.Controls.Add(floatAnimation);
-        var hideInFullscreen = new PokiToggle { Text = "Hide cat in fullscreen", Description = "Keep the cat out of the way during fullscreen videos, games and presentations.", Checked = app.Data.HideCatInFullscreen };
+        var hideInFullscreen = new PokiToggle { Text = "Hide cat in fullscreen", Description = "Optional: hide during fullscreen videos and games. Leave off to keep Poki visible with custom taskbars.", Checked = app.Data.HideCatInFullscreen };
         hideInFullscreen.CheckedChanged += (_, _) => { app.Data.HideCatInFullscreen = hideInFullscreen.Checked; app.Save(); app.ApplyAppearance(); };
         launcherSection.Controls.Add(hideInFullscreen);
         launcherSection.Controls.Add(new Label { Text = "Cat size (40–192 pixels, applies immediately)", AutoSize = true });
