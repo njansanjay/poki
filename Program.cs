@@ -242,7 +242,7 @@ internal sealed class OrbForm : Form
         MaximizeBox = false;
         TopMost = app.Data.TopMost;
         Text = "Poki";
-        AccessibleName = "POKI cat — click for app shortcuts";
+        AccessibleName = "POKI cat â€” click for app shortcuts";
         Icon = BrandAssets.CreateIcon(); Cursor = Cursors.Hand;
         var size = Math.Clamp(app.Data.OrbSize, 40, 192);
         MinimumSize = new Size(size, size); MaximumSize = MinimumSize;
@@ -522,7 +522,7 @@ internal sealed class ChatForm : Form
         var navHost = new FlowLayoutPanel { Location = new Point(10, 100), Size = new Size(164, 308), FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = sidebar.BackColor };
         workspaceNavigation = navHost;
         var names = new[] { "Chat", "Reminders", "Email", "Usage", "Settings", "Shortcuts" };
-        var symbols = new[] { "✦", "◷", "✉", "◕", "⚙", "▦" };
+        var symbols = new[] { "âœ¦", "â—·", "âœ‰", "â—•", "âš™", "â–¦" };
         foreach (var i in new[] { 5, 0, 1, 2, 3, 4 })
         {
             var index = i;
@@ -534,7 +534,7 @@ internal sealed class ChatForm : Form
         }
         sidebar.Controls.Add(navHost);
         settingsNavigation = new FlowLayoutPanel { Bounds = new Rectangle(10, 100, 164, 368), FlowDirection = FlowDirection.TopDown, WrapContents = false, Visible = false };
-        var back = new PokiButton { Text = "← Workspace", Size = new Size(164, 34), TextAlign = ContentAlignment.MiddleLeft,
+        var back = new PokiButton { Text = "â† Workspace", Size = new Size(164, 34), TextAlign = ContentAlignment.MiddleLeft,
             FlatStyle = FlatStyle.Flat, BackColor = UiTheme.Sidebar, ForeColor = UiTheme.Muted, Cursor = Cursors.Hand };
         back.Click += (_, _) => SelectTab(5); settingsNavigation.Controls.Add(back);
         foreach (var category in SettingsSections.Keys)
@@ -547,7 +547,7 @@ internal sealed class ChatForm : Form
         }
         sidebar.Controls.Add(settingsNavigation);
         var footer = new Panel { Dock = DockStyle.Bottom, Height = 92, BackColor = sidebar.BackColor };
-        footer.Controls.Add(new Label { Dock = DockStyle.Top, Height = 34, Text = "●  Ready to help", ForeColor = UiTheme.Accent, TextAlign = ContentAlignment.MiddleLeft });
+        footer.Controls.Add(new Label { Dock = DockStyle.Top, Height = 34, Text = "â—  Ready to help", ForeColor = UiTheme.Accent, TextAlign = ContentAlignment.MiddleLeft });
         hotkeyHint.Text = app.Data.OpenHotkey == "Off" ? "Ready when you are" : app.Data.OpenHotkey + "  to open";
         hotkeyHint.Dock = DockStyle.Bottom; hotkeyHint.Height = 32; hotkeyHint.TextAlign = ContentAlignment.MiddleLeft;
         footer.Controls.Add(hotkeyHint); sidebar.Controls.Add(footer);
@@ -579,13 +579,14 @@ internal sealed class ChatForm : Form
         caption.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); } };
         caption.DoubleClick += (_, _) => ToggleMaximize();
         bar.Controls.Add(caption);
-        foreach (var item in new[] { ("−", (Action)(() => WindowState = FormWindowState.Minimized)), ("□", (Action)ToggleMaximize), ("×", (Action)(() => Hide())) })
+        foreach (var item in new[] { ("âˆ’", (Action)(() => WindowState = FormWindowState.Minimized)), ("â–¡", (Action)ToggleMaximize), ("Ã—", (Action)(() => Hide())) })
         {
             var button = new PokiButton { Text = item.Item1, Dock = DockStyle.Right, Width = 40, BackColor = Canvas,
                 ForeColor = Muted, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
-                AccessibleName = item.Item1 == "×" ? "Close window" : item.Item1 == "□" ? "Maximize window" : "Minimize window" };
+                AccessibleName = item.Item1 == "Ã—" ? "Close window" : item.Item1 == "â–¡" ? "Maximize window" : "Minimize window" };
             button.FlatAppearance.MouseOverBackColor = UiTheme.Hover;
-            button.Click += (_, _) => item.Item2(); bar.Controls.Add(button);
+            button.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) item.Item2(); };
+            bar.Controls.Add(button);
         }
         Controls.Add(bar);
     }
@@ -745,17 +746,17 @@ internal sealed class ChatForm : Form
         sendRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); sendRow.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
         input.BackColor = Surface; input.ForeColor = Color.White; input.Margin = new Padding(0, 4, 0, 2);
         sendRow.Controls.Add(input, 0, 0); sendRow.SetColumnSpan(input, 2);
-        sendRow.Controls.Add(new Label { Text = "Enter to send  ·  Shift+Enter for a new line", Dock = DockStyle.Fill, ForeColor = Muted, Font = UiTheme.TextFont(8.5f), TextAlign = ContentAlignment.MiddleLeft }, 0, 1);
+        sendRow.Controls.Add(new Label { Text = "Enter to send  Â·  Shift+Enter for a new line", Dock = DockStyle.Fill, ForeColor = Muted, Font = UiTheme.TextFont(8.5f), TextAlign = ContentAlignment.MiddleLeft }, 0, 1);
         var controls = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, BackColor = Surface };
-        var sendButton = Button("Send  ↗", async (_, _) => await Send()); sendButton.Width = 82; sendButton.Height = 34; sendButton.Padding = Padding.Empty;
+        var sendButton = Button("Send  â†—", async (_, _) => await Send()); sendButton.Width = 82; sendButton.Height = 34; sendButton.Padding = Padding.Empty;
         var voiceButton = SecondaryButton("Voice", (_, _) => StartVoiceTyping()); voiceButton.Width = 75; voiceButton.Height = 34; voiceButton.Padding = Padding.Empty;
         controls.Controls.Add(sendButton); controls.Controls.Add(voiceButton); sendRow.Controls.Add(controls, 1, 1);
         composer.Controls.Add(sendRow);
         input.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter && !e.Shift) { e.SuppressKeyPress = true; await Send(); } };
         panel.Controls.Add(composer, 0, 1);
         var quick = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Canvas, Padding = new Padding(4, 3, 0, 0) };
-        quick.Controls.Add(SecondaryButton("+ Reminder", (_, _) => SelectTab(1))); quick.Controls.Add(SecondaryButton("✉ Email", (_, _) => SelectTab(2)));
-        quick.Controls.Add(SecondaryButton("▦ Shortcuts", (_, _) => SelectTab(5)));
+        quick.Controls.Add(SecondaryButton("+ Reminder", (_, _) => SelectTab(1))); quick.Controls.Add(SecondaryButton("âœ‰ Email", (_, _) => SelectTab(2)));
+        quick.Controls.Add(SecondaryButton("â–¦ Shortcuts", (_, _) => SelectTab(5)));
         panel.Controls.Add(quick, 0, 2);
         return Page("Chat", panel);
     }
@@ -788,7 +789,7 @@ internal sealed class ChatForm : Form
         if (app.Data.Messages.Count == 0)
         {
             var welcome = new SurfaceCard { Width = Math.Min(610, rowWidth - 12), Height = 160, Padding = new Padding(22), Margin = new Padding(4, 16, 0, 0) };
-            welcome.Controls.Add(new Label { Text = "Ask POKI anything\n\nWrite a question, set a reminder, draft an email, or open an app.\nTry “remind me to study at 7 PM” or “open Calculator”.", Dock = DockStyle.Fill, Font = UiTheme.TextFont(11), ForeColor = UiTheme.TextSoft });
+            welcome.Controls.Add(new Label { Text = "Ask POKI anything\n\nWrite a question, set a reminder, draft an email, or open an app.\nTry â€œremind me to study at 7 PMâ€ or â€œopen Calculatorâ€.", Dock = DockStyle.Fill, Font = UiTheme.TextFont(11), ForeColor = UiTheme.TextSoft });
             history.Controls.Add(welcome);
         }
         if (app.Data.Messages.Count > 60)
@@ -804,7 +805,7 @@ internal sealed class ChatForm : Form
             var bubble = new SurfaceCard { Width = bubbleWidth, Height = bubbleHeight, Padding = new Padding(16, 12, 16, 12), BackColor = user ? UiTheme.Selected : Surface,
                 Location = new Point(user ? rowWidth - bubbleWidth - 4 : 4, 3) };
             bubble.Controls.Add(new Label { Text = m.Content, Dock = DockStyle.Fill, ForeColor = UiTheme.Text, Font = UiTheme.TextFont(10.5f), TextAlign = ContentAlignment.TopLeft });
-            bubble.Controls.Add(new Label { Text = $"{(user ? "YOU" : "POKI")}  ·  {m.At:g}", Dock = DockStyle.Top, Height = 30, ForeColor = user ? Muted : Accent, Font = UiTheme.TextFont(9, true) });
+            bubble.Controls.Add(new Label { Text = $"{(user ? "YOU" : "POKI")}  Â·  {m.At:g}", Dock = DockStyle.Top, Height = 30, ForeColor = user ? Muted : Accent, Font = UiTheme.TextFont(9, true) });
             var copyMenu = new ContextMenuStrip(); copyMenu.Items.Add("Copy message", null, (_, _) => Clipboard.SetText(m.Content));
             bubble.ContextMenuStrip = copyMenu;
             foreach (Control child in bubble.Controls) child.ContextMenuStrip = copyMenu;
@@ -962,7 +963,7 @@ internal sealed class ChatForm : Form
             var row = new SurfaceCard { Width = Math.Max(340, reminders.ClientSize.Width - 30), Height = 88, Margin = new Padding(0, 0, 0, 10), Padding = new Padding(17, 11, 15, 10) };
             var actions = new FlowLayoutPanel { Dock = DockStyle.Right, Width = r.Completed ? 100 : 250, BackColor = Surface, WrapContents = false, FlowDirection = FlowDirection.RightToLeft };
             row.Controls.Add(actions);
-            var detail = new Label { Text = $"{r.Text}\n{r.Due:ddd, dd MMM yyyy · h:mm tt}   ·   {(r.Completed ? "Completed" : r.Recurrence)}", Dock = DockStyle.Fill, ForeColor = r.Completed ? Muted : Color.White, Font = UiTheme.TextFont(10), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+            var detail = new Label { Text = $"{r.Text}\n{r.Due:ddd, dd MMM yyyy Â· h:mm tt}   Â·   {(r.Completed ? "Completed" : r.Recurrence)}", Dock = DockStyle.Fill, ForeColor = r.Completed ? Muted : Color.White, Font = UiTheme.TextFont(10), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
             row.Controls.Add(detail);
             if (!r.Completed)
             {
@@ -1063,7 +1064,7 @@ internal sealed class ChatForm : Form
         var compose = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Surface };
         compose.Controls.Add(new Label { Text = "Compose email", Height = 36, Width = 440, Font = UiTheme.TextFont(13, true), ForeColor = Color.White });
         compose.Controls.Add(new Label { Text = "Write, review, and send from your connected account.", Height = 34, Width = 440, ForeColor = Color.FromArgb(161, 175, 202) });
-        var recipient = new PokiTextBox { Width = 440, Height = 44, PlaceholderText = "To · recipient@example.com" };
+        var recipient = new PokiTextBox { Width = 440, Height = 44, PlaceholderText = "To Â· recipient@example.com" };
         var subject = new PokiTextBox { Width = 440, Height = 44, PlaceholderText = "Subject" };
         var body = new PokiTextBox { Width = 440, Height = 240, Multiline = true, ScrollBars = ScrollBars.Vertical, PlaceholderText = "Write your message..." };
         compose.Controls.Add(recipient); compose.Controls.Add(subject); compose.Controls.Add(body);
@@ -1112,7 +1113,7 @@ internal sealed class ChatForm : Form
     private void RefreshAccounts()
     {
         if (accountBox == null) return;
-        accountBox.Items.Clear(); foreach (var a in app.Data.Accounts) accountBox.Items.Add($"{a.Provider} • {a.Address}");
+        accountBox.Items.Clear(); foreach (var a in app.Data.Accounts) accountBox.Items.Add($"{a.Provider} â€¢ {a.Address}");
         accountBox.Visible = accountBox.Items.Count > 0;
         if (accountEmpty != null) accountEmpty.Visible = accountBox.Items.Count == 0;
         if (accountBox.Items.Count > 0)
@@ -1164,7 +1165,7 @@ internal sealed class ChatForm : Form
     private async Task ShowInbox(bool unread)
     {
         var account = SelectedAccount(); if (account == null) { MessageBox.Show("Connect or select an account first."); return; }
-        try { var messages = await email.InboxAsync(account, unread); MessageBox.Show(messages.Count == 0 ? "No messages found." : string.Join("\n\n────────\n\n", messages), unread ? "Unread inbox" : "Latest inbox"); }
+        try { var messages = await email.InboxAsync(account, unread); MessageBox.Show(messages.Count == 0 ? "No messages found." : string.Join("\n\nâ”€â”€â”€â”€â”€â”€â”€â”€\n\n", messages), unread ? "Unread inbox" : "Latest inbox"); }
         catch (Exception ex) { MessageBox.Show("Inbox failed: " + ex.Message); }
     }
     private Panel MakeUsage()
@@ -1195,7 +1196,7 @@ internal sealed class ChatForm : Form
         }));
         usageStatus.Font = UiTheme.TextFont(11, true); usageStatus.ForeColor = Color.White;
         panel.Controls.Add(usageStatus);
-        var link = new LinkLabel { Text = "Open ChatGPT settings ↗", AutoSize = true, LinkColor = UiTheme.Accent };
+        var link = new LinkLabel { Text = "Open ChatGPT settings â†—", AutoSize = true, LinkColor = UiTheme.Accent };
         link.Click += (_, _) => Process.Start(new ProcessStartInfo("https://chatgpt.com/settings/usage") { UseShellExecute = true });
         panel.Controls.Add(link);
         card.Controls.Add(panel); gallery.Controls.Add(card);
@@ -1241,18 +1242,18 @@ internal sealed class ChatForm : Form
             Width = 360, Height = 46, Value = Math.Clamp(app.Data.WindowOpacity, 55, 100), AccessibleName = "Window opacity percentage" };
         void UpdateOpacity()
         {
-            opacityValue.Text = $"{opacity.Value}%  ·  Lower values show more of your desktop behind POKI.";
+            opacityValue.Text = $"{opacity.Value}%  Â·  Lower values show more of your desktop behind POKI.";
             app.Data.WindowOpacity = opacity.Value; app.Save(); app.ApplyAppearance();
         }
         opacity.ValueChanged += (_, _) => UpdateOpacity();
-        opacityValue.Text = $"{opacity.Value}%  ·  Lower values show more of your desktop behind POKI.";
+        opacityValue.Text = $"{opacity.Value}%  Â·  Lower values show more of your desktop behind POKI.";
         appearanceSection.Controls.Add(opacityValue); appearanceSection.Controls.Add(opacity);
         launcherSection.Controls.Add(new Label { Text = "Your cat walks along the taskbar. Click it for app shortcuts, or drag it to another screen.", Width = 610, Height = 42, ForeColor = Muted });
         launcherSection.Controls.Add(new Label { Text = "Keyboard shortcut opens", AutoSize = true });
         var primary = new PokiComboBox { Width = 390, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Keyboard shortcut opens" };
         primary.Items.AddRange(PrimaryViews.Names);
         primary.SelectedItem = PrimaryViews.Names.Contains(app.Data.PrimaryView) ? app.Data.PrimaryView : "Shortcuts";
-        var primaryStatus = new Label { Text = "Shortcuts opens the compact icon launcher. ☰ opens the full POKI app.", Width = 610, Height = 38, ForeColor = Muted };
+        var primaryStatus = new Label { Text = "Shortcuts opens the compact icon launcher. â˜° opens the full POKI app.", Width = 610, Height = 38, ForeColor = Muted };
         primary.SelectedIndexChanged += (_, _) =>
         {
             app.Data.PrimaryView = primary.Text; app.Save();
@@ -1265,7 +1266,7 @@ internal sealed class ChatForm : Form
         var hideInFullscreen = new PokiToggle { Text = "Hide cat in fullscreen", Description = "Optional: hide during fullscreen videos and games. Leave off to keep Poki visible with custom taskbars.", Checked = app.Data.HideCatInFullscreen };
         hideInFullscreen.CheckedChanged += (_, _) => { app.Data.HideCatInFullscreen = hideInFullscreen.Checked; app.Save(); app.ApplyAppearance(); };
         launcherSection.Controls.Add(hideInFullscreen);
-        launcherSection.Controls.Add(new Label { Text = "Cat size (40–192 pixels, applies immediately)", AutoSize = true });
+        launcherSection.Controls.Add(new Label { Text = "Cat size (40â€“192 pixels, applies immediately)", AutoSize = true });
         var size = new PokiNumber { Minimum = 40, Maximum = 192, Increment = 4, Value = Math.Clamp(app.Data.OrbSize, 40, 192), Width = 140, AccessibleName = "Desktop cat size in pixels" };
         size.ValueChanged += (_, _) => { app.Data.OrbSize = (int)size.Value; app.Save(); app.ApplyAppearance(); };
         launcherSection.Controls.Add(size);
@@ -1390,7 +1391,7 @@ internal sealed class ChatForm : Form
         void RefreshShortcuts()
         {
             shortcuts.Items.Clear();
-            foreach (var item in app.Data.AppShortcuts) shortcuts.Items.Add($"{item.Name}  ·  {Path.GetFileName(item.Path)}");
+            foreach (var item in app.Data.AppShortcuts) shortcuts.Items.Add($"{item.Name}  Â·  {Path.GetFileName(item.Path)}");
         }
         RefreshShortcuts(); shortcutSection.Controls.Add(shortcuts);
         var shortcutName = new PokiTextBox { Width = 390, PlaceholderText = "Name, e.g. Photoshop" };
@@ -1465,7 +1466,7 @@ internal sealed class DarkDateTimeInput : UserControl
         Height = 42;
         MinimumSize = new Size(120, 32);
         Padding = new Padding(1);
-        var picker = new PokiButton { Dock = DockStyle.Right, Width = 34, Text = "▾", FlatStyle = FlatStyle.Flat, BackColor = Field,
+        var picker = new PokiButton { Dock = DockStyle.Right, Width = 34, Text = "â–¾", FlatStyle = FlatStyle.Flat, BackColor = Field,
             ForeColor = Muted, Cursor = Cursors.Hand, AccessibleName = "Choose date and time" };
         picker.FlatAppearance.BorderSize = 0;
         picker.FlatAppearance.MouseOverBackColor = UiTheme.Hover;
@@ -1556,7 +1557,7 @@ internal sealed class DarkDateTimeInput : UserControl
             Value = current.Date.Add(parsed.TimeOfDay);
             popup.DialogResult = DialogResult.OK;
         };
-        popup.Controls.Add(Nav("‹", 12, -1)); popup.Controls.Add(header); popup.Controls.Add(Nav("›", 262, 1));
+        popup.Controls.Add(Nav("â€¹", 12, -1)); popup.Controls.Add(header); popup.Controls.Add(Nav("â€º", 262, 1));
         popup.Controls.Add(days);
         popup.Controls.Add(new Label { Text = "Time", Bounds = new Rectangle(13, 303, 48, 25), ForeColor = Muted });
         popup.Controls.Add(time); popup.Controls.Add(apply);
@@ -1607,3 +1608,4 @@ internal static class PokiIcon
 {
     public static Icon Create() => BrandAssets.CreateIcon();
 }
+
