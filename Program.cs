@@ -586,7 +586,6 @@ internal sealed class ChatForm : Form
                 AccessibleName = item.Item1 == "Ã—" ? "Close window" : item.Item1 == "â–¡" ? "Maximize window" : "Minimize window" };
             button.FlatAppearance.MouseOverBackColor = UiTheme.Hover;
             button.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) item.Item2(); };
-            if (button.AccessibleName == "Close window") button.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) app.Exit(); };
             bar.Controls.Add(button);
         }
         Controls.Add(bar);
